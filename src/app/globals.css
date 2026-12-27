@@ -1,0 +1,176 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-surface-muted: var(--surface-muted);
+  --color-surface-hover: var(--surface-hover);
+  --color-foreground: var(--foreground);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-soft: var(--primary-soft);
+
+  --color-champagne: var(--champagne);
+  --color-champagne-soft: var(--champagne-soft);
+  --color-champagne-text: var(--champagne-text);
+
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-info: var(--info);
+  --color-info-soft: var(--info-soft);
+
+  --color-ring: var(--ring);
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "SF Mono", ui-monospace, var(--font-geist-mono), SFMono-Regular, Menlo, monospace;
+
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
+}
+
+:root {
+  /* Apple Parchment + Pure White + Ink + Action Blue */
+  --background: #F5F5F7;
+  --surface: #FFFFFF;
+  --surface-muted: #FAFAFC;
+  --surface-hover: #EBEBF0;
+  --foreground: #1D1D1F;
+  --muted-foreground: #5C5C62;
+  --border: #E5E5EA;
+  --border-strong: #D2D2D7;
+
+  /* Single Interactive Accent: Apple Action Blue */
+  --primary: #0066CC;
+  --primary-hover: #0055B3;
+  --primary-foreground: #FFFFFF;
+  --primary-soft: #EBF4FF;
+
+  /* Neutral Graphite Highlight (Apple monochrome secondary role) */
+  --champagne: #86868B;
+  --champagne-soft: #F2F2F7;
+  --champagne-text: #3A3A3C;
+
+  /* Apple HIG Semantic Status Palette (WCAG AA >= 4.5:1) */
+  --success: #1D6F42;
+  --success-soft: #ECFDF3;
+  --warning: #9A4D00;
+  --warning-soft: #FFF4E5;
+  --danger: #B3261E;
+  --danger-soft: #FDECEA;
+  --info: #0066CC;
+  --info-soft: #EBF4FF;
+
+  --ring: #0071E3;
+  --sidebar-width: 248px;
+}
+
+* {
+  border-color: var(--border);
+}
+
+html {
+  background-color: var(--background);
+  color: var(--foreground);
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  background-color: var(--background);
+  color: var(--foreground);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  caret-color: var(--primary);
+}
+
+::selection {
+  background-color: rgba(0, 102, 204, 0.16);
+  color: #1D1D1F;
+}
+
+:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+a {
+  text-underline-offset: 3px;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #C7C7CC;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #AEAEB2;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Apple-flat utility card: crisp hairline, no heavy UI shadow */
+.card-surface {
+  background-color: var(--surface);
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  border-radius: 16px;
+}
+
+/* Single signature Apple product elevation reserved for hero showcase frame */
+.apple-product-shadow {
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.12), 0 2px 8px rgba(0, 0, 0, 0.04);
+}
+
+/* Apple frosted glass bar */
+.apple-frosted {
+  background-color: rgba(255, 255, 255, 0.78);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+}
+
+.apple-frosted-parchment {
+  background-color: rgba(245, 245, 247, 0.82);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #FFFFFF;
+  }
+}

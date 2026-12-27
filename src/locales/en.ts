@@ -1,0 +1,31 @@
+export const en = {
+  common: {
+    appName: "Kartavya Matrimony CRM",
+    save: "Save Changes",
+    cancel: "Cancel",
+    delete: "Delete",
+    edit: "Edit",
+    view: "View",
+    exportCsv: "Export CSV",
+    resetFilters: "Reset Filters",
+    resetDemo: "Reset Demo Data",
+    loading: "Loading records...",
+    emptyTitle: "No records found",
+    emptyHint: "Adjust your search or filters, or create a new record.",
+    demoBadge: "Synthetic demo data",
+  },
+  auth: {
+    loginTitle: "Sign in to your bureau",
+    loginSubtitle: "Mock session only. Connect Laravel Sanctum when the API is ready.",
+    registerTitle: "Create a bureau workspace",
+    forgotPasswordTitle: "Reset your password",
+    verifyEmailTitle: "Verify your email address",
+    verifyOtpTitle: "Enter verification code",
+  },
+  billing: {
+    clientContextLabel: "Client membership billing",
+    clientContextNote: "Payments collected from matrimonial clients by your bureau.",
+    saasContextLabel: "SaaS platform billing",
+    saasContextNote: "Subscription payments made by your bureau to Kartavya CRM.",
+  },
+} as const;
