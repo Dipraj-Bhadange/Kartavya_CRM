@@ -53,13 +53,53 @@ class CommunicationController extends ApiController
 
     public function conversations(Request $request): JsonResponse
     {
-        $query = Conversation::query()->with(['client:id,client_code,full_name', 'assignee:id,name']);
+        $query = Conversation::query()->with([
+            'client:id,client_code,full_name,mobile',
+            'assignee:id,name',
+            'messages' => fn ($q) => $q->with('sender:id,name')->orderBy('created_at'),
+        ]);
 
         if ($request->filled('channel')) {
             $query->where('channel', $request->query('channel'));
         }
 
         return $this->ok($query->orderByDesc('last_message_at')->paginate((int) $request->query('per_page', 20)), 'Conversations retrieved.');
+    }
+
+    public function replyConversation(Request $request, Conversation $conversation): JsonResponse
+    {
+        $validated = $request->validate([
+            'body' => ['required', 'string', 'max:5000'],
+            'channel' => ['nullable', 'in:whatsapp,sms,email'],
+        ]);
+
+        $channel = $validated['channel'] ?? $conversation->channel;
+        $this->communication->send([
+            'channel' => $channel,
+            'client_id' => $conversation->client_id,
+            'recipient' => $conversation->participant_contact,
+            'subject' => $conversation->subject,
+            'body' => $validated['body'],
+        ], $request->user());
+
+        $conversation->update(['unread_count' => 0, 'last_message_at' => now()]);
+
+        return $this->ok($conversation->fresh([
+            'client:id,client_code,full_name,mobile',
+            'assignee:id,name',
+            'messages' => fn ($q) => $q->with('sender:id,name')->orderBy('created_at'),
+        ]), 'Reply queued for delivery.');
+    }
+
+    public function markConversationRead(Conversation $conversation): JsonResponse
+    {
+        $conversation->update(['unread_count' => 0]);
+
+        return $this->ok($conversation->fresh([
+            'client:id,client_code,full_name,mobile',
+            'assignee:id,name',
+            'messages' => fn ($q) => $q->with('sender:id,name')->orderBy('created_at'),
+        ]), 'Conversation marked as read.');
     }
 
     public function logs(Request $request): JsonResponse

@@ -8,6 +8,7 @@ use App\Http\Requests\Auth\OtpSendRequest;
 use App\Http\Requests\Auth\OtpVerifyRequest;
 use App\Http\Requests\Auth\RegisterRequest;
 use App\Http\Requests\Auth\ResetPasswordRequest;
+use App\Http\Resources\BureauResource;
 use App\Http\Resources\UserResource;
 use App\Models\User;
 use App\Services\AuthService;
@@ -25,6 +26,7 @@ class AuthController extends ApiController
 
         return $this->created([
             'user' => new UserResource($result['user']),
+            'bureau' => new BureauResource($result['bureau']),
             'token' => $result['token'],
             'auth_mode' => $result['token'] ? 'token' : 'cookie',
         ], 'Registration successful.');
@@ -36,6 +38,7 @@ class AuthController extends ApiController
 
         return $this->ok([
             'user' => new UserResource($result['user']),
+            'bureau' => $result['user']->bureau ? new BureauResource($result['user']->bureau) : null,
             'token' => $result['token'],
             'auth_mode' => $result['auth_mode'],
         ], 'Login successful.');

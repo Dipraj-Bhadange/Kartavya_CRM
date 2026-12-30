@@ -120,6 +120,59 @@ class BillingController extends ApiController
         return $this->ok($payment->load(['client:id,client_code,full_name', 'invoice', 'refunds']), 'Payment retrieved.');
     }
 
+    public function updatePayment(Request $request, Payment $payment): JsonResponse
+    {
+        $this->authorize('update', $payment);
+
+        $validated = $request->validate([
+            'notes' => ['nullable', 'string', 'max:1000'],
+            'method_label' => ['nullable', 'string', 'max:50'],
+            'failure_reason' => ['nullable', 'string', 'max:500'],
+            'amount' => ['nullable', 'numeric', 'gt:0'],
+        ]);
+
+        $isEditableState = in_array((string) $payment->status, ['pending', 'failed'], true);
+        if (array_key_exists('amount', $validated) && $validated['amount'] !== null && ! $isEditableState) {
+            return $this->fail(
+                'Cannot modify the amount of a settled or refunded payment. Issue a refund instead.',
+                422,
+                ['amount' => ['Settled payment amounts are immutable.']],
+                'PAYMENT_IMMUTABLE'
+            );
+        }
+
+        $updates = array_filter([
+            'notes' => array_key_exists('notes', $validated) ? $validated['notes'] : $payment->notes,
+            'method_label' => $validated['method_label'] ?? $payment->method_label,
+            'failure_reason' => array_key_exists('failure_reason', $validated) ? $validated['failure_reason'] : $payment->failure_reason,
+            'amount' => ($isEditableState && isset($validated['amount'])) ? $validated['amount'] : $payment->amount,
+        ], fn ($value, $key) => array_key_exists($key, $validated), ARRAY_FILTER_USE_BOTH);
+
+        if ($updates !== []) {
+            $payment->update($updates);
+        }
+
+        return $this->ok($payment->fresh(['client:id,client_code,full_name', 'invoice']), 'Payment updated.');
+    }
+
+    public function destroyPayment(Payment $payment): JsonResponse
+    {
+        $this->authorize('delete', $payment);
+
+        if (! in_array((string) $payment->status, ['pending', 'failed'], true)) {
+            return $this->fail(
+                'Only pending or failed payments can be deleted. Issue a refund for completed payments.',
+                422,
+                ['status' => ['Completed or refunded payments cannot be deleted.']],
+                'PAYMENT_IMMUTABLE'
+            );
+        }
+
+        $payment->delete();
+
+        return $this->ok(null, 'Payment deleted.');
+    }
+
     public function refundPayment(Request $request, Payment $payment): JsonResponse
     {
         $this->authorize('refund', $payment);

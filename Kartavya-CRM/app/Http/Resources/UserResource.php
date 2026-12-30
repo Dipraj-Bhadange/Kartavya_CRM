@@ -20,6 +20,7 @@ class UserResource extends JsonResource
             'is_active' => (bool) $this->is_active,
             'is_super_admin' => (bool) $this->is_super_admin,
             'email_verified' => $this->email_verified_at !== null,
+            'email_verified_at' => $this->email_verified_at?->toIso8601String(),
             'phone_verified' => $this->phone_verified_at !== null,
             'last_login_at' => $this->last_login_at?->toIso8601String(),
             'roles' => $this->whenLoaded('roles', fn () => $this->roles->map(fn ($r) => [
