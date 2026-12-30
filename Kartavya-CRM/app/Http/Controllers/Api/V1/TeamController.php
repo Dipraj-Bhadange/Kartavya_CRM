@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1;
 use App\Enums\RoleName;
 use App\Exceptions\ApiException;
 use App\Http\Resources\UserResource;
+use App\Models\Activity;
 use App\Models\Permission;
 use App\Models\Role;
 use App\Models\User;
@@ -190,5 +191,15 @@ class TeamController extends ApiController
         }
 
         return $this->ok($query->orderBy('module')->orderBy('name')->get(), 'Permissions retrieved.');
+    }
+
+    public function activity(Request $request): JsonResponse
+    {
+        $activities = Activity::query()
+            ->with(['user:id,name,designation', 'client:id,client_code,full_name'])
+            ->latest()
+            ->paginate((int) $request->query('per_page', 30));
+
+        return $this->ok($activities, 'Team activity retrieved.');
     }
 }

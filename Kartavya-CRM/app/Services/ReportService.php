@@ -6,10 +6,13 @@ use App\Models\Activity;
 use App\Models\Bureau;
 use App\Models\BureauSubscription;
 use App\Models\Client;
+use App\Models\ClientDocument;
 use App\Models\ClientMatch;
 use App\Models\DemoRequest;
 use App\Models\FollowUp;
 use App\Models\Invoice;
+use App\Models\MatchMeeting;
+use App\Models\MatchProposal;
 use App\Models\Membership;
 use App\Models\Payment;
 use App\Models\SubscriptionInvoice;
@@ -100,13 +103,71 @@ class ReportService
                 'pending_follow_ups' => $u->pending_follow_ups_count,
             ]);
 
+        $pendingVerifications = ClientDocument::query()
+            ->where('bureau_id', $bureauId)
+            ->where('verification_status', 'pending')
+            ->count();
+
+        $verifiedClients = Client::query()
+            ->where('bureau_id', $bureauId)
+            ->where('is_verified', true)
+            ->count();
+
+        $revenueSeries = [];
+        for ($i = 5; $i >= 0; $i--) {
+            $mStart = now()->subMonths($i)->startOfMonth();
+            $mEnd = $mStart->copy()->endOfMonth();
+            $rev = (float) Payment::query()
+                ->where('bureau_id', $bureauId)
+                ->where('payment_type', 'payment')
+                ->whereIn('status', ['succeeded', 'partially_refunded'])
+                ->whereBetween('paid_at', [$mStart, $mEnd])
+                ->sum('amount');
+            $ren = Membership::query()
+                ->where('bureau_id', $bureauId)
+                ->whereBetween('created_at', [$mStart, $mEnd])
+                ->count();
+            $revenueSeries[] = [
+                'month' => $mStart->format('M'),
+                'revenue' => round($rev, 2),
+                'renewals' => $ren,
+            ];
+        }
+
+        $proposalStageData = MatchProposal::query()
+            ->where('bureau_id', $bureauId)
+            ->selectRaw('status, count(*) as total')
+            ->groupBy('status')
+            ->get()
+            ->map(fn ($row) => ['stage' => (string) $row->status, 'count' => (int) $row->total])
+            ->values();
+
+        $upcomingMeetings = MatchMeeting::query()
+            ->where('bureau_id', $bureauId)
+            ->where('status', 'scheduled')
+            ->where('scheduled_at', '>=', now())
+            ->with(['clientMatch.primaryClient:id,client_code,full_name', 'clientMatch.candidateClient:id,client_code,full_name'])
+            ->orderBy('scheduled_at')
+            ->limit(10)
+            ->get();
+
+        $recentActivity = Activity::query()
+            ->where('bureau_id', $bureauId)
+            ->with('user:id,name')
+            ->latest()
+            ->limit(12)
+            ->get(['id', 'user_id', 'event', 'description', 'subject_type', 'subject_id', 'created_at']);
+
         return [
             'period' => ['from' => $start->toDateString(), 'to' => $end->toDateString()],
             'clients' => [
                 'total' => $totalClients,
+                'active' => Client::query()->where('bureau_id', $bureauId)->where('status', 'active')->count(),
                 'male' => $maleCount,
                 'female' => $femaleCount,
                 'other' => max(0, $totalClients - $maleCount - $femaleCount),
+                'verified' => $verifiedClients,
+                'pending_verifications' => $pendingVerifications,
             ],
             'memberships' => [
                 'active' => $activeMemberships,
@@ -115,9 +176,12 @@ class ReportService
             'matches' => [
                 'total' => $totalMatches,
                 'successful' => $successfulMatches,
+                'active_proposals' => MatchProposal::query()->where('bureau_id', $bureauId)->whereIn('status', ['pending', 'sent', 'needs_discussion'])->count(),
             ],
             'crm' => [
                 'pending_follow_ups' => $pendingFollowUps,
+                'overdue_follow_ups' => FollowUp::query()->where('bureau_id', $bureauId)->where('status', 'pending')->where('scheduled_at', '<', now())->count(),
+                'pending_tasks' => Task::query()->where('bureau_id', $bureauId)->whereIn('status', ['pending', 'in_progress'])->count(),
                 'overdue_tasks' => $overdueTasks,
             ],
             'revenue' => [
@@ -126,6 +190,10 @@ class ReportService
                 'period_net' => round(max(0, $grossRevenue - $refunds), 2),
                 'outstanding_balance' => round($outstandingBalance, 2),
             ],
+            'revenue_series' => $revenueSeries,
+            'proposal_stage_data' => $proposalStageData,
+            'upcoming_meetings' => $upcomingMeetings,
+            'recent_activity' => $recentActivity,
             'staff_performance' => $staffPerformance,
         ];
     }

@@ -245,4 +245,91 @@ class MatchController extends ApiController
 
         return $this->ok($meeting->fresh(), 'Meeting updated.');
     }
+
+    public function updateProposal(Request $request, MatchProposal $proposal): JsonResponse
+    {
+        $validated = $request->validate([
+            'status' => ['sometimes', 'in:pending,sent,accepted,rejected,needs_discussion,expired,withdrawn,shortlisted,family_review,meeting_scheduled,declined'],
+            'note' => ['nullable', 'string', 'max:2000'],
+            'message' => ['nullable', 'string', 'max:2000'],
+            'meeting_at' => ['nullable', 'date'],
+            'meeting_location' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        if (isset($validated['status'])) {
+            $mapped = match ($validated['status']) {
+                'declined' => 'rejected',
+                'family_review', 'shortlisted' => 'needs_discussion',
+                'meeting_scheduled' => 'accepted',
+                default => $validated['status'],
+            };
+
+            $proposal->update([
+                'status' => $mapped,
+                'responded_at' => in_array($mapped, ['accepted', 'rejected', 'needs_discussion'], true) ? now() : $proposal->responded_at,
+                'message' => $validated['message'] ?? $proposal->message,
+            ]);
+
+            if ($proposal->clientMatch) {
+                $matchStatus = match ($mapped) {
+                    'accepted' => ! empty($validated['meeting_at']) ? 'meeting_scheduled' : 'accepted',
+                    'rejected' => 'rejected',
+                    'needs_discussion' => 'on_hold',
+                    default => $proposal->clientMatch->status,
+                };
+                $proposal->clientMatch->update(['status' => $matchStatus]);
+                $proposal->clientMatch->histories()->create([
+                    'bureau_id' => $proposal->bureau_id,
+                    'actor_id' => $request->user()->id,
+                    'action' => 'proposal_updated',
+                    'to_status' => $matchStatus,
+                    'notes' => $validated['note'] ?? null,
+                ]);
+            }
+        }
+
+        if (! empty($validated['meeting_at']) && $proposal->clientMatch) {
+            $proposal->clientMatch->meetings()->create([
+                'bureau_id' => $proposal->bureau_id,
+                'match_proposal_id' => $proposal->id,
+                'title' => 'Family Introduction Meeting',
+                'scheduled_at' => $validated['meeting_at'],
+                'mode' => 'in_person',
+                'location' => $validated['meeting_location'] ?? null,
+                'status' => 'scheduled',
+                'scheduled_by' => $request->user()->id,
+            ]);
+        }
+
+        return $this->ok(new MatchProposalResource($proposal->fresh(['clientMatch.histories.actor:id,name', 'clientMatch.meetings', 'fromClient:id,client_code,full_name', 'toClient:id,client_code,full_name', 'responses'])), 'Proposal updated.');
+    }
+
+    public function forClient(Client $client): JsonResponse
+    {
+        $shortlistedIds = ShortlistedProfile::query()
+            ->where('client_id', $client->id)
+            ->pluck('shortlisted_client_id')
+            ->all();
+
+        $matches = ClientMatch::query()
+            ->where('primary_client_id', $client->id)
+            ->with([
+                'candidateClient.highestEducation',
+                'candidateClient.currentOccupation',
+                'candidateClient.family',
+                'candidateClient.photos',
+                'candidateClient.activeMembership.plan',
+                'proposals' => fn ($q) => $q->latest(),
+                'meetings' => fn ($q) => $q->latest('scheduled_at'),
+            ])
+            ->orderByDesc('compatibility_score')
+            ->get()
+            ->map(function (ClientMatch $m) use ($shortlistedIds) {
+                $m->setAttribute('is_shortlisted', in_array($m->candidate_client_id, $shortlistedIds, true));
+
+                return $m;
+            });
+
+        return $this->ok($matches, 'Client matches retrieved.');
+    }
 }

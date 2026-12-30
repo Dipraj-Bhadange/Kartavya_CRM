@@ -90,15 +90,21 @@ class ClientController extends ApiController
         $this->authorize('update', $client);
 
         $validated = $request->validate([
-            'note' => ['required', 'string', 'max:3000'],
+            'note' => ['nullable', 'string', 'max:3000'],
+            'content' => ['nullable', 'string', 'max:3000'],
             'is_pinned' => ['nullable', 'boolean'],
             'is_confidential' => ['nullable', 'boolean'],
         ]);
 
+        $noteText = trim((string) ($validated['note'] ?? $validated['content'] ?? ''));
+        if ($noteText === '') {
+            return $this->fail('Validation failed', 422, ['note' => ['The note content field is required.']], 'VALIDATION_ERROR');
+        }
+
         $note = $client->notes()->create([
             'bureau_id' => $client->bureau_id,
             'user_id' => $request->user()->id,
-            'note' => $validated['note'],
+            'note' => $noteText,
             'is_pinned' => (bool) ($validated['is_pinned'] ?? false),
             'is_confidential' => (bool) ($validated['is_confidential'] ?? false),
         ])->load('author:id,name');

@@ -9,6 +9,7 @@ use App\Models\DemoRequest;
 use App\Models\SubscriptionInvoice;
 use App\Models\SubscriptionPayment;
 use App\Models\SubscriptionPlan;
+use App\Models\SystemSetting;
 use App\Services\ReportService;
 use App\Services\SaasService;
 use Illuminate\Http\JsonResponse;
@@ -185,5 +186,91 @@ class SuperAdminController extends ApiController
         $demoRequest->update($validated);
 
         return $this->ok($demoRequest->fresh(), 'Demo request updated.');
+    }
+
+    public function overview(): JsonResponse
+    {
+        $bureaus = Bureau::query()->with(['activeSubscription.plan'])->withCount(['clients', 'users'])->latest()->get();
+        $plans = SubscriptionPlan::query()->orderBy('sort_order')->get();
+        $payments = SubscriptionPayment::query()->withoutGlobalScope('bureau')
+            ->with(['bureau:id,name', 'invoice:id,invoice_number', 'subscription.plan:id,name,billing_interval'])
+            ->latest()
+            ->limit(100)
+            ->get();
+        $leads = DemoRequest::query()->latest()->limit(100)->get();
+
+        $settingsRows = SystemSetting::query()->pluck('value', 'key');
+        $platformSettings = [
+            'platform_name' => $settingsRows->get('platform_name', config('app.name')),
+            'support_email' => $settingsRows->get('support_email', 'support@kartavyacrm.local'),
+            'default_trial_days' => (int) $settingsRows->get('default_trial_days', config('kartavya.subscription.trial_days', 14)),
+            'allow_new_registrations' => (bool) $settingsRows->get('allow_new_registrations', true),
+            'maintenance_mode' => (bool) $settingsRows->get('maintenance_mode', false),
+            'gst_rate_percent' => (float) $settingsRows->get('gst_rate_percent', config('kartavya.payments.default_tax_rate', 18.0)),
+        ];
+
+        $cityDistribution = $bureaus->groupBy(fn (Bureau $b) => $b->city ?: 'Unknown')
+            ->map(fn ($group, $city) => ['city' => $city, 'count' => $group->count()])
+            ->values();
+
+        // Monthly SaaS revenue series from real DB records (last 6 months).
+        $mrrSeries = [];
+        for ($i = 5; $i >= 0; $i--) {
+            $monthStart = now()->subMonths($i)->startOfMonth();
+            $monthEnd = $monthStart->copy()->endOfMonth();
+            $sum = (float) SubscriptionPayment::query()->withoutGlobalScope('bureau')
+                ->where('status', 'succeeded')
+                ->whereBetween('paid_at', [$monthStart, $monthEnd])
+                ->sum('amount');
+            $mrrSeries[] = [
+                'month' => $monthStart->format('M'),
+                'mrr' => round($sum, 2),
+            ];
+        }
+
+        return $this->ok([
+            'bureaus' => BureauResource::collection($bureaus),
+            'plans' => $plans,
+            'saas_payments' => $payments,
+            'demo_leads' => $leads,
+            'platform_settings' => $platformSettings,
+            'mrr_series' => $mrrSeries,
+            'city_distribution' => $cityDistribution,
+        ], 'Super Admin overview retrieved.');
+    }
+
+    public function settings(): JsonResponse
+    {
+        $rows = SystemSetting::query()->pluck('value', 'key');
+
+        return $this->ok([
+            'platform_name' => $rows->get('platform_name', config('app.name')),
+            'support_email' => $rows->get('support_email', 'support@kartavyacrm.local'),
+            'default_trial_days' => (int) $rows->get('default_trial_days', config('kartavya.subscription.trial_days', 14)),
+            'allow_new_registrations' => (bool) $rows->get('allow_new_registrations', true),
+            'maintenance_mode' => (bool) $rows->get('maintenance_mode', false),
+            'gst_rate_percent' => (float) $rows->get('gst_rate_percent', config('kartavya.payments.default_tax_rate', 18.0)),
+        ], 'Platform settings retrieved.');
+    }
+
+    public function updateSettings(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'platform_name' => ['sometimes', 'string', 'max:150'],
+            'support_email' => ['sometimes', 'email', 'max:190'],
+            'default_trial_days' => ['sometimes', 'integer', 'between:0,90'],
+            'allow_new_registrations' => ['sometimes', 'boolean'],
+            'maintenance_mode' => ['sometimes', 'boolean'],
+            'gst_rate_percent' => ['sometimes', 'numeric', 'between:0,50'],
+        ]);
+
+        foreach ($validated as $key => $value) {
+            SystemSetting::query()->updateOrCreate(
+                ['key' => $key],
+                ['group' => 'platform', 'value' => $value, 'type' => gettype($value), 'is_public' => in_array($key, ['platform_name', 'support_email'], true)],
+            );
+        }
+
+        return $this->settings();
     }
 }

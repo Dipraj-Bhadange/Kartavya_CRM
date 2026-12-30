@@ -3,8 +3,10 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Exceptions\ApiException;
+use App\Models\ContactInquiry;
 use App\Models\DemoRequest;
 use App\Models\PaymentGatewayLog;
+use App\Models\WebhookEvent;
 use App\Services\BillingService;
 use App\Services\Communication\CommunicationService;
 use App\Services\Communication\Contracts\SmsProviderInterface;
@@ -42,6 +44,24 @@ class WebhookController extends ApiController
         return $this->created($demo, 'Demo request received. Our team will contact you shortly.');
     }
 
+    public function submitContactInquiry(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:150'],
+            'email' => ['required', 'email', 'max:190'],
+            'phone' => ['nullable', 'string', 'max:30'],
+            'subject' => ['required', 'string', 'max:200'],
+            'message' => ['required', 'string', 'max:4000'],
+        ]);
+
+        $inquiry = ContactInquiry::query()->create($validated + ['status' => 'new']);
+
+        return $this->created([
+            'id' => $inquiry->id,
+            'received' => true,
+        ], 'Thank you. Your inquiry has been received.');
+    }
+
     public function verifyWhatsAppWebhook(Request $request): Response
     {
         $mode = (string) $request->query('hub_mode');
@@ -76,7 +96,18 @@ class WebhookController extends ApiController
                     $err = $statusObj['errors'][0]['title'] ?? null;
 
                     if ($providerMsgId !== '' && $status !== '') {
+                        $eventKey = $providerMsgId.':'.$status;
+                        if (WebhookEvent::query()->where('provider', 'whatsapp')->where('event_id', $eventKey)->exists()) {
+                            continue;
+                        }
                         $this->communication->applyDeliveryStatusUpdate('whatsapp', $providerMsgId, $status, $statusObj, $err);
+                        WebhookEvent::query()->create([
+                            'provider' => 'whatsapp',
+                            'event_id' => $eventKey,
+                            'event_type' => $status,
+                            'payload_hash' => hash('sha256', json_encode($statusObj) ?: ''),
+                            'processed_at' => now(),
+                        ]);
                         $processed++;
                     }
                 }
@@ -135,10 +166,21 @@ class WebhookController extends ApiController
         }
 
         $validated = $request->validate([
+            'event_id' => ['nullable', 'string', 'max:190'],
             'gateway_transaction_id' => ['required', 'string'],
             'status' => ['required', 'in:succeeded,captured,paid,failed'],
             'failure_reason' => ['nullable', 'string'],
         ]);
+
+        $eventKey = $validated['event_id'] ?? ($validated['gateway_transaction_id'].':'.$validated['status']);
+        $alreadyProcessed = WebhookEvent::query()
+            ->where('provider', $gateway)
+            ->where('event_id', $eventKey)
+            ->exists();
+
+        if ($alreadyProcessed) {
+            return $this->ok(['updated' => false, 'duplicate' => true], 'Duplicate webhook event ignored.');
+        }
 
         $payment = $this->billingService->confirmWebhookPayment(
             $gateway,
@@ -147,6 +189,14 @@ class WebhookController extends ApiController
             $request->all(),
         );
 
-        return $this->ok(['updated' => $payment !== null], 'Payment webhook processed.');
+        WebhookEvent::query()->create([
+            'provider' => $gateway,
+            'event_id' => $eventKey,
+            'event_type' => $validated['status'],
+            'payload_hash' => hash('sha256', $rawBody),
+            'processed_at' => now(),
+        ]);
+
+        return $this->ok(['updated' => $payment !== null, 'duplicate' => false], 'Payment webhook processed.');
     }
 }

@@ -5,6 +5,7 @@ use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\BillingController;
 use App\Http\Controllers\Api\V1\ClientController;
 use App\Http\Controllers\Api\V1\CommunicationController;
+use App\Http\Controllers\Api\V1\ComplianceController;
 use App\Http\Controllers\Api\V1\FileController;
 use App\Http\Controllers\Api\V1\FollowUpController;
 use App\Http\Controllers\Api\V1\MatchController;
@@ -12,10 +13,13 @@ use App\Http\Controllers\Api\V1\MembershipController;
 use App\Http\Controllers\Api\V1\NotificationController;
 use App\Http\Controllers\Api\V1\ReportController;
 use App\Http\Controllers\Api\V1\SettingsController;
+use App\Http\Controllers\Api\V1\StaffInvitationController;
 use App\Http\Controllers\Api\V1\SubscriptionController;
+use App\Http\Controllers\Api\V1\SuccessStoryController;
 use App\Http\Controllers\Api\V1\SuperAdminController;
 use App\Http\Controllers\Api\V1\TaskController;
 use App\Http\Controllers\Api\V1\TeamController;
+use App\Http\Controllers\Api\V1\UploadController;
 use App\Http\Controllers\Api\V1\WebhookController;
 use App\Support\ApiResponse;
 use Illuminate\Support\Facades\Route;
@@ -50,9 +54,12 @@ Route::prefix('v1')->name('api.v1.')->group(function (): void {
         });
     });
 
-    // Public SaaS pricing catalog & demo request intake
+    // Public SaaS pricing catalog, demo requests, contact form & staff invitations
     Route::get('public/subscription-plans', [SubscriptionController::class, 'plans'])->name('public.plans');
     Route::post('public/demo-requests', [WebhookController::class, 'submitDemoRequest'])->middleware('throttle:10,1')->name('public.demo-requests');
+    Route::post('public/contact', [WebhookController::class, 'submitContactInquiry'])->middleware('throttle:10,1')->name('public.contact');
+    Route::get('invitations/{token}', [StaffInvitationController::class, 'show'])->middleware('throttle:20,1')->name('invitations.show');
+    Route::post('invitations/{token}/accept', [StaffInvitationController::class, 'accept'])->middleware('throttle:10,1')->name('invitations.accept');
 
     // Signed private file downloads (signature + short TTL enforced; never public unrestricted URLs)
     Route::prefix('files')->name('files.')->middleware('signed')->group(function (): void {
@@ -71,12 +78,15 @@ Route::prefix('v1')->name('api.v1.')->group(function (): void {
 
     // Authenticated & tenant-resolved APIs
     Route::middleware(['auth:sanctum', 'tenant', 'throttle:api'])->group(function (): void {
-        // Notifications (personal)
+        // Notifications (personal) — accepts both POST and PATCH for client ergonomics
         Route::prefix('notifications')->name('notifications.')->group(function (): void {
             Route::get('/', [NotificationController::class, 'index'])->name('index');
-            Route::post('read-all', [NotificationController::class, 'markAllRead'])->name('read-all');
-            Route::post('{notificationId}/read', [NotificationController::class, 'markRead'])->name('read');
+            Route::match(['post', 'patch'], 'read-all', [NotificationController::class, 'markAllRead'])->name('read-all');
+            Route::match(['post', 'patch'], '{notificationId}/read', [NotificationController::class, 'markRead'])->name('read');
         });
+
+        // Unified secure uploads endpoint
+        Route::post('uploads', [UploadController::class, 'store'])->middleware('throttle:uploads')->name('uploads.store');
 
         // Dashboard & Reports
         Route::prefix('reports')->name('reports.')->group(function (): void {
@@ -95,6 +105,8 @@ Route::prefix('v1')->name('api.v1.')->group(function (): void {
             Route::delete('photos/{photo}', [ClientController::class, 'deletePhoto'])->name('photos.destroy');
             Route::post('documents', [ClientController::class, 'uploadDocument'])->middleware('throttle:uploads')->name('documents.store');
             Route::delete('documents/{document}', [ClientController::class, 'deleteDocument'])->name('documents.destroy');
+            Route::delete('files/{fileId}', [UploadController::class, 'destroyClientFile'])->name('files.destroy');
+            Route::get('matches', [MatchController::class, 'forClient'])->middleware('permission:matches.view')->name('matches.for-client');
         });
 
         // Matchmaking Engine
@@ -113,6 +125,7 @@ Route::prefix('v1')->name('api.v1.')->group(function (): void {
 
             Route::get('match-proposals', [MatchController::class, 'proposals'])->name('match-proposals.index');
             Route::post('match-proposals', [MatchController::class, 'storeProposal'])->middleware('permission:proposals.manage')->name('match-proposals.store');
+            Route::patch('match-proposals/{proposal}', [MatchController::class, 'updateProposal'])->middleware('permission:proposals.manage')->name('match-proposals.update');
             Route::post('match-proposals/{proposal}/respond', [MatchController::class, 'respondProposal'])->middleware('permission:proposals.manage')->name('match-proposals.respond');
         });
 
@@ -139,6 +152,8 @@ Route::prefix('v1')->name('api.v1.')->group(function (): void {
             Route::get('messages', [CommunicationController::class, 'messages'])->name('messages.index');
             Route::post('messages', [CommunicationController::class, 'sendMessage'])->middleware('permission:messages.send')->name('messages.store');
             Route::get('conversations', [CommunicationController::class, 'conversations'])->name('conversations.index');
+            Route::post('conversations/{conversation}/reply', [CommunicationController::class, 'replyConversation'])->middleware('permission:messages.send')->name('conversations.reply');
+            Route::patch('conversations/{conversation}/read', [CommunicationController::class, 'markConversationRead'])->name('conversations.read');
             Route::get('communication-logs', [CommunicationController::class, 'logs'])->name('communication-logs.index');
 
             Route::get('message-templates', [CommunicationController::class, 'templates'])->name('message-templates.index');
@@ -171,13 +186,30 @@ Route::prefix('v1')->name('api.v1.')->group(function (): void {
         Route::get('payments', [BillingController::class, 'payments'])->middleware('permission:payments.view')->name('payments.index');
         Route::post('payments', [BillingController::class, 'storePayment'])->middleware('permission:payments.create')->name('payments.store');
         Route::get('payments/{payment}', [BillingController::class, 'showPayment'])->middleware('permission:payments.view')->name('payments.show');
+        Route::patch('payments/{payment}', [BillingController::class, 'updatePayment'])->middleware('permission:payments.create')->name('payments.update');
+        Route::delete('payments/{payment}', [BillingController::class, 'destroyPayment'])->middleware('permission:payments.create')->name('payments.destroy');
         Route::post('payments/{payment}/refund', [BillingController::class, 'refundPayment'])->middleware('permission:payments.refund')->name('payments.refund');
 
-        // Team, Roles, Permissions
+        // Team, Invitations, Roles, Permissions
+        Route::get('team/activity', [TeamController::class, 'activity'])->middleware('permission:team.view')->name('team.activity');
+        Route::post('team/invite', [StaffInvitationController::class, 'invite'])->middleware('permission:team.manage')->name('team.invite');
         Route::get('team', [TeamController::class, 'index'])->middleware('permission:team.view')->name('team.index');
         Route::post('team', [TeamController::class, 'store'])->middleware('permission:team.manage')->name('team.store');
         Route::patch('team/{member}', [TeamController::class, 'update'])->middleware('permission:team.manage')->name('team.update');
         Route::delete('team/{member}', [TeamController::class, 'destroy'])->middleware('permission:team.manage')->name('team.destroy');
+
+        // Compliance: Verifications & References
+        Route::get('verifications', [ComplianceController::class, 'verifications'])->middleware('permission:clients.view')->name('verifications.index');
+        Route::patch('verifications/{document}', [ComplianceController::class, 'updateVerification'])->middleware('permission:clients.documents.manage')->name('verifications.update');
+        Route::get('references', [ComplianceController::class, 'references'])->middleware('permission:clients.view')->name('references.index');
+        Route::post('references', [ComplianceController::class, 'storeReference'])->middleware('permission:clients.update')->name('references.store');
+        Route::patch('references/{reference}', [ComplianceController::class, 'updateReference'])->middleware('permission:clients.update')->name('references.update');
+
+        // Success Stories
+        Route::get('success-stories', [SuccessStoryController::class, 'index'])->middleware('permission:clients.view')->name('success-stories.index');
+        Route::post('success-stories', [SuccessStoryController::class, 'store'])->middleware('permission:clients.update')->name('success-stories.store');
+        Route::patch('success-stories/{successStory}', [SuccessStoryController::class, 'update'])->middleware('permission:clients.update')->name('success-stories.update');
+        Route::delete('success-stories/{successStory}', [SuccessStoryController::class, 'destroy'])->middleware('permission:clients.delete')->name('success-stories.destroy');
 
         Route::get('roles', [TeamController::class, 'roles'])->middleware('permission:roles.view')->name('roles.index');
         Route::post('roles', [TeamController::class, 'storeRole'])->middleware('permission:roles.manage')->name('roles.store');
@@ -203,7 +235,10 @@ Route::prefix('v1')->name('api.v1.')->group(function (): void {
 
         // SaaS Super Admin Platform APIs
         Route::prefix('super-admin')->name('super-admin.')->middleware('super.admin')->group(function (): void {
+            Route::get('overview', [SuperAdminController::class, 'overview'])->name('overview');
             Route::get('dashboard', [SuperAdminController::class, 'dashboard'])->name('dashboard');
+            Route::get('settings', [SuperAdminController::class, 'settings'])->name('settings.show');
+            Route::put('settings', [SuperAdminController::class, 'updateSettings'])->name('settings.update');
             Route::get('bureaus', [SuperAdminController::class, 'bureaus'])->name('bureaus.index');
             Route::patch('bureaus/{bureau}/status', [SuperAdminController::class, 'updateBureauStatus'])->name('bureaus.status');
             Route::post('bureaus/{bureau}/subscription', [SuperAdminController::class, 'assignSubscription'])->name('bureaus.subscription');
